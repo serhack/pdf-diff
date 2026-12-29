@@ -11,7 +11,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strconv"
+	"strings"
 )
 
 // Structure for Pixel.
@@ -190,30 +193,45 @@ func Compare(PDF1 string, PDF2 string) {
 		}
 	}
 
-	i := 1
-	k := 1
-	for {
-		// pdftoppm creates pngs and the numbers are padded with a variable numbers of 0.
-		// e.g. pdf contains <= 99 pages => 01.. 02.. 03..
-		// pdf contains <= 999 pages => 001.. 002.. 003
-
-		o := fmt.Sprintf("%d", k)
-		s := fmt.Sprintf("%0"+o+"d", i)
-
-		s_pdf1 := shaPDF1 + "/png_gen-" + s + ".png"
-		s_pdf2 := shaPDF2 + "/png_gen-" + s + ".png"
-
-		if _, err := os.Stat(s_pdf1); errors.Is(err, os.ErrNotExist) {
-			k++
-			if k == 12 {
-				break
-			}
-		} else {
-			CompareSingleImage(s_pdf1, s_pdf2, i)
-			i++
-		}
-
+	pages1 := pageFiles(shaPDF1)
+	pages2 := pageFiles(shaPDF2)
+	var numbers []int
+	for n := range pages1 {
+		numbers = append(numbers, n)
 	}
+	for n := range pages2 {
+		if _, ok := pages1[n]; !ok {
+			numbers = append(numbers, n)
+		}
+	}
+	sort.Ints(numbers)
+	for _, n := range numbers {
+		if pages1[n] == "" || pages2[n] == "" {
+			fmt.Printf("Skipping page %d: missing from one of the rendered documents.\n", n)
+			continue
+		}
+		CompareSingleImage(pages1[n], pages2[n], n)
+	}
+}
+
+// pdftoppm pads page numbers according to each PDF's own page count.
+func pageFiles(dir string) map[int]string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		panic(err)
+	}
+	pages := make(map[int]string)
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasPrefix(name, "png_gen-") || !strings.HasSuffix(name, ".png") {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, "png_gen-"), ".png"))
+		if err == nil && n > 0 {
+			pages[n] = filepath.Join(dir, name)
+		}
+	}
+	return pages
 }
 
 func hexToRGB(hexcolor string) {
